@@ -86,7 +86,7 @@ def _parse_quiz_blocks(source_path: str, source_hash: str, content: str) -> list
                 source_path=source_path,
                 source_hash=source_hash,
                 question_no=None,
-                lecture=_lecture_from_path(source_path),
+                lecture=lecture_from_path(source_path),
                 question_type="single_choice" if q_type in {"single_choice", "mcq", "multiple_choice"} else q_type,
                 question_text=question_text,
                 options=options,
@@ -117,7 +117,7 @@ def _parse_inclass_quiz_style(source_path: str, source_hash: str, content: str) 
 
     questions: dict[int, dict[str, Any]] = {}
     current_qid: int | None = None
-    current_heading = _lecture_from_path(source_path)
+    current_heading = lecture_from_path(source_path)
 
     for raw_line in question_lines:
         line = raw_line.rstrip()
@@ -229,7 +229,7 @@ def _parse_answer_map(answer_lines: list[str]) -> dict[int, str]:
 
 
 
-def _lecture_from_path(source_path: str) -> str:
+def lecture_from_path(source_path: str) -> str:
     stem = Path(source_path).stem
     num_match = LECTURE_NUM_RE.search(stem)
     if num_match:
@@ -254,4 +254,4 @@ def _derive_lecture_label(source_path: str, question_no: int | None, fallback: s
     normalized_fallback = fallback.strip().replace("_", " ")
     if normalized_fallback:
         return normalized_fallback
-    return _lecture_from_path(source_path)
+    return lecture_from_path(source_path)

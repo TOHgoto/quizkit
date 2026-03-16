@@ -7,11 +7,10 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from quizkit.domain.parser import ParsedQuestion, file_hash, parse_markdown_file
+from quizkit.domain.parser import ParsedQuestion, file_hash, lecture_from_path, parse_markdown_file
 
 
-def utc_now() -> str:
-    return datetime.now(tz=timezone.utc).isoformat()
+from quizkit.application.common import get_attempt_details, get_attempt_summary, utc_now
 
 
 def reindex_lectures(conn: sqlite3.Connection, lecture_dir: Path) -> dict[str, int]:
@@ -129,6 +128,15 @@ def _upsert_question(conn: sqlite3.Connection, question: ParsedQuestion) -> bool
     return True
 
 
+def get_all_scanned_lectures(conn: sqlite3.Connection) -> list[str]:
+    """Returns all lecture names found in lecture_sources, even those without questions."""
+    rows = conn.execute("SELECT source_path FROM lecture_sources").fetchall()
+    lectures = set()
+    for row in rows:
+        lectures.add(lecture_from_path(row["source_path"]))
+    return sorted(list(lectures))
+
+
 def get_available_lectures(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute(
         """
@@ -139,20 +147,41 @@ def get_available_lectures(conn: sqlite3.Connection) -> list[str]:
         """
     ).fetchall()
     return [row["lecture"] for row in rows]
+def get_lecture_source_path(conn: sqlite3.Connection, lecture_name: str) -> str | None:
+    # 1. Try questions table (fastest and handles aliasing like Lecture2-3)
+    row = conn.execute(
+        "SELECT DISTINCT source_path FROM questions WHERE lecture = ? AND is_active = 1 LIMIT 1",
+        (lecture_name,),
+    ).fetchone()
+    if row:
+        return row["source_path"]
+    
+    # 2. Try lecture_sources table (fallback for empty lectures)
+    rows = conn.execute("SELECT source_path FROM lecture_sources").fetchall()
+    for r in rows:
+        if lecture_from_path(r["source_path"]) == lecture_name:
+            return r["source_path"]
+            
+    return None
 
 
-def count_eligible_questions(conn: sqlite3.Connection, lectures: list[str]) -> int:
-    sql = """
+def count_eligible_questions(conn: sqlite3.Connection, lectures: list[str], include_short_answer: bool = False) -> int:
+    types = ['single_choice', 'true_false']
+    if include_short_answer:
+        types.append('short_answer')
+    
+    placeholders = ",".join("?" for _ in types)
+    sql = f"""
     SELECT COUNT(*) AS cnt
     FROM questions
     WHERE is_active = 1
-      AND question_type IN ('single_choice', 'true_false')
-      AND options_json IS NOT NULL
+      AND question_type IN ({placeholders})
     """
-    params: list[Any] = []
+    params: list[Any] = list(types)
+    
     if lectures:
-        placeholders = ",".join("?" for _ in lectures)
-        sql += f" AND lecture IN ({placeholders})"
+        lec_placeholders = ",".join("?" for _ in lectures)
+        sql += f" AND lecture IN ({lec_placeholders})"
         params.extend(lectures)
 
     row = conn.execute(sql, tuple(params)).fetchone()
@@ -165,15 +194,20 @@ def generate_exam(
     requested_count: int,
     allow_underfilled: bool,
     exam_duration_seconds: int = 2400,
+    include_short_answer: bool = False,
 ) -> tuple[int, list[sqlite3.Row]]:
-    sql = """
+    types = ['single_choice', 'true_false']
+    if include_short_answer:
+        types.append('short_answer')
+    
+    placeholders = ",".join("?" for _ in types)
+    sql = f"""
     SELECT *
     FROM questions
     WHERE is_active = 1
-      AND question_type IN ('single_choice', 'true_false')
-      AND options_json IS NOT NULL
+      AND question_type IN ({placeholders})
     """
-    params: list[Any] = []
+    params: list[Any] = list(types)
     if lectures:
         placeholders = ",".join("?" for _ in lectures)
         sql += f" AND lecture IN ({placeholders})"
@@ -230,7 +264,80 @@ def get_exam_questions(conn: sqlite3.Connection, exam_id: int) -> list[sqlite3.R
     return rows
 
 
-def submit_attempt(conn: sqlite3.Connection, exam_id: int, answers: dict[int, str]) -> int:
+def import_ai_questions(conn: sqlite3.Connection, raw_items: list[dict], lecture_name: str, source_path: str) -> list[int]:
+    """Imports raw AI generated questions into the database and returns their IDs."""
+    ids = []
+    # Use a specific prefix to distinguish AI generated questions
+    ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d%H%M%S")
+    source_hash = f"ai-gen-{ts}"
+    
+    for i, item in enumerate(raw_items):
+        canonical_key = f"ai://{lecture_name}/{ts}/{i}"
+        
+        q = ParsedQuestion(
+            canonical_key=canonical_key,
+            source_path=source_path,
+            source_hash=source_hash,
+            question_no=None,
+            lecture=lecture_name,
+            question_type=item.get("type", "single_choice"),
+            question_text=item["question"],
+            options=item.get("options", []),
+            answer_text=item["answer"],
+            explanation=item.get("explanation"),
+            tags=item.get("tags", []) + ["ai-generated"],
+            difficulty=item.get("difficulty")
+        )
+        
+        _upsert_question(conn, q)
+        
+        # Get the ID of the question we just inserted
+        row = conn.execute("SELECT id FROM questions WHERE canonical_key = ? AND version = 1", (canonical_key,)).fetchone()
+        if row:
+            ids.append(row["id"])
+            
+    conn.commit()
+    return ids
+
+
+def create_exam_from_questions(conn: sqlite3.Connection, question_ids: list[int], lecture_name: str, duration_seconds: int) -> int:
+    """Creates a formal exam entry from a specific list of question IDs."""
+    filter_json = json.dumps([lecture_name], ensure_ascii=False)
+    
+    cursor = conn.execute(
+        """
+        INSERT INTO exams (
+            created_at,
+            lecture_filter_json,
+            question_count_requested,
+            question_count_generated,
+            exam_duration_seconds
+        )
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (utc_now(), filter_json, len(question_ids), len(question_ids), duration_seconds),
+    )
+    exam_id = int(cursor.lastrowid)
+    
+    for idx, qid in enumerate(question_ids, start=1):
+        q_row = conn.execute("SELECT source_hash FROM questions WHERE id = ?", (qid,)).fetchone()
+        sh = q_row["source_hash"] if q_row else "unknown"
+        
+        conn.execute(
+            "INSERT INTO exam_questions (exam_id, question_order, question_id, source_hash) VALUES (?, ?, ?, ?)",
+            (exam_id, idx, qid, sh),
+        )
+        
+    conn.commit()
+    return exam_id
+
+
+def submit_attempt(
+    conn: sqlite3.Connection, 
+    exam_id: int, 
+    answers: dict[int, str],
+    llm_cfg: Any = None
+) -> int:
     exists = conn.execute("SELECT id FROM attempts WHERE exam_id = ?", (exam_id,)).fetchone()
     if exists:
         return int(exists["id"])
@@ -253,7 +360,25 @@ def submit_attempt(conn: sqlite3.Connection, exam_id: int, answers: dict[int, st
         qid = row["id"]
         selected = answers.get(qid)
         correct_answer = row["answer_text"]
-        is_correct = int((selected or "").strip() == (correct_answer or "").strip())
+        question_type = row["question_type"]
+        
+        is_correct = 0
+        if question_type == 'short_answer':
+            if llm_cfg and llm_cfg.enabled and llm_cfg.enable_grading:
+                from quizkit.application.llm_service import llm_grade_short_answer
+                try:
+                    res = llm_grade_short_answer(
+                        conn, llm_cfg, row["question_text"], correct_answer, selected or ""
+                    )
+                    is_correct = 1 if res["is_correct"] else 0
+                    # We could also use the score here, but for now binary
+                except Exception:
+                    is_correct = 0 # Fallback
+            else:
+                is_correct = 0 # Manual grading needed or exact match?
+        else:
+            is_correct = int((selected or "").strip() == (correct_answer or "").strip())
+        
         score += is_correct
 
         snapshot = {
@@ -283,72 +408,7 @@ def submit_attempt(conn: sqlite3.Connection, exam_id: int, answers: dict[int, st
     return attempt_id
 
 
-def get_attempt_summary(conn: sqlite3.Connection, attempt_id: int) -> sqlite3.Row | None:
-    return conn.execute(
-        """
-        SELECT a.*, e.lecture_filter_json
-        FROM attempts a
-        JOIN exams e ON e.id = a.exam_id
-        WHERE a.id = ?
-        """,
-        (attempt_id,),
-    ).fetchone()
-
-
-def get_attempt_details(conn: sqlite3.Connection, attempt_id: int) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        """
-        SELECT
-            eq.question_order,
-            aa.selected_option,
-            aa.is_correct,
-            aa.question_snapshot_json,
-            q.id AS q_exists,
-            q.question_text,
-            q.options_json,
-            q.answer_text,
-            q.explanation,
-            q.lecture,
-            q.question_type
-        FROM attempt_answers aa
-        JOIN attempts a ON a.id = aa.attempt_id
-        JOIN exam_questions eq ON eq.exam_id = a.exam_id AND eq.question_id = aa.question_id
-        LEFT JOIN questions q ON q.id = aa.question_id
-        WHERE aa.attempt_id = ?
-        ORDER BY eq.question_order
-        """,
-        (attempt_id,),
-    ).fetchall()
-
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        snapshot = json.loads(row["question_snapshot_json"])
-        if row["q_exists"] is None:
-            data = {
-                "question_text": snapshot.get("question_text", "[Question no longer exists in active bank]"),
-                "options": snapshot.get("options", []),
-                "answer_text": snapshot.get("answer_text", ""),
-                "explanation": snapshot.get("explanation"),
-                "lecture": snapshot.get("lecture", "Unknown"),
-                "question_type": snapshot.get("question_type", "single_choice"),
-                "from_snapshot": True,
-            }
-        else:
-            data = {
-                "question_text": row["question_text"],
-                "options": json.loads(row["options_json"] or "[]"),
-                "answer_text": row["answer_text"],
-                "explanation": row["explanation"],
-                "lecture": row["lecture"],
-                "question_type": row["question_type"],
-                "from_snapshot": False,
-            }
-
-        data["selected_option"] = row["selected_option"]
-        data["is_correct"] = int(row["is_correct"])
-        out.append(data)
-
-    return out
+# Removed duplicate get_attempt_summary and get_attempt_details (now in common.py)
 
 
 def list_attempts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
