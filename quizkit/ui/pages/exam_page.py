@@ -51,6 +51,7 @@ def render_exam(ctx: UIContext) -> None:
         st.warning("Time is up. You can still submit this attempt manually.")
 
     answers = st.session_state.get("current_answers", {})
+    hints = st.session_state.get("current_hints", {})
 
     for row in rows:
         qid = int(row["id"])
@@ -59,25 +60,46 @@ def render_exam(ctx: UIContext) -> None:
         st.write(row["question_text"])
 
         options = json.loads(row["options_json"] or "[]")
-        if not options:
+        
+        if row["question_type"] == 'short_answer':
+            answers[qid] = st.text_area("Your Answer", value=answers.get(qid, ""), key=f"exam_q_{qid}")
+        elif options:
+            default_index = None
+            if qid in answers and answers[qid] in options:
+                default_index = options.index(answers[qid])
+
+            selected = st.radio(
+                "Choose one option",
+                options,
+                index=default_index,
+                key=f"exam_q_{qid}",
+            )
+            answers[qid] = selected
+        else:
             st.caption("No options available for this question.")
-            continue
 
-        default_index = None
-        if qid in answers and answers[qid] in options:
-            default_index = options.index(answers[qid])
-
-        selected = st.radio(
-            "Choose one option",
-            options,
-            index=default_index,
-            key=f"exam_q_{qid}",
-        )
-        answers[qid] = selected
+        # Hint Button
+        if cfg.llm and cfg.llm.enabled and cfg.llm.enable_hints:
+            if qid in hints:
+                st.info(f"💡 Hint: {hints[qid]}")
+            else:
+                if st.button(f"Get Hint for Q{row['question_order']}", key=f"hint_{qid}"):
+                    from quizkit.application.llm_service import llm_get_question_hint
+                    with st.spinner("Generating hint..."):
+                        try:
+                            # Pass current state if needed
+                            res = llm_get_question_hint(
+                                conn, cfg.llm, row["question_text"], options, row["answer_text"], {}
+                            )
+                            st.session_state.setdefault("current_hints", {})[qid] = res["hint"]
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Hint failed: {e}")
 
     st.session_state["current_answers"] = answers
 
     if st.button("Submit", type="primary"):
-        attempt_id = submit_attempt(conn, exam_id, answers)
-        st.session_state["current_attempt_id"] = attempt_id
-        goto("result")
+        with st.spinner("Submitting and grading..."):
+            attempt_id = submit_attempt(conn, exam_id, answers, llm_cfg=cfg.llm)
+            st.session_state["current_attempt_id"] = attempt_id
+            goto("result")

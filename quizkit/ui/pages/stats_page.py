@@ -17,14 +17,14 @@ def render_stats(ctx: UIContext) -> None:
     by_lecture = get_stats_by_lecture(conn)
     st.subheader("By Lecture")
     if by_lecture:
-        st.dataframe(by_lecture, use_container_width=True)
+        st.dataframe(by_lecture, width="stretch")
     else:
         st.info("No stats yet.")
 
     by_tag = get_stats_by_tag(conn)
     st.subheader("By Tag")
     if by_tag:
-        st.dataframe(by_tag, use_container_width=True)
+        st.dataframe(by_tag, width="stretch")
     else:
         st.info("No tag stats yet.")
 

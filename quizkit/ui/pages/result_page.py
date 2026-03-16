@@ -31,7 +31,7 @@ def render_result(ctx: UIContext) -> None:
     st.caption(f"Submitted at: {summary['submitted_at']}")
 
     if cfg.llm and cfg.llm.enabled:
-        if st.button("Generate Study Recommendation", use_container_width=True):
+        if st.button("Generate Study Recommendation", width="stretch"):
             with st.spinner("Generating recommendation based on wrong answers..."):
                 try:
                     recommendation = llm_build_attempt_recommendation(conn, cfg.llm, int(attempt_id))

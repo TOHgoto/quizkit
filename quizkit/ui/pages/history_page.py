@@ -14,7 +14,7 @@ def render_history(ctx: UIContext) -> None:
 
     st.header("History")
 
-    attempts = list_attempts(conn)
+    attempts = [dict(r) for r in list_attempts(conn)]
     if not attempts:
         st.info("No attempts yet.")
         return
