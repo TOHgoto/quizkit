@@ -1,25 +1,28 @@
 # Local configuration for this workspace.
 # Relative paths are allowed and will be resolved to absolute paths.
 
-lecture_dir: ../blackboard/lectures/markdown
-exam_question_count: 20
+lecture_dir: "/Users/toh/Documents/CUHK/CUHK Winter Term/ROSE5770-Unmanned-Systems/blackboard/lectures/markdown"
+exam_question_count: 5
 exam_duration_minutes: 40
-allow_underfilled_exam: false
+allow_underfilled_exam: true
 db_path: ./data/app.db
 
 llm:
-  enabled: false
+  enabled: true
   provider: openai_compatible
-  api_key: ""
-  base_url: https://api.openai.com/v1
-  model: gpt-4o-mini
-  timeout_seconds: 30
+  api_key: "ollama"  # Ollama doesn't need a real key, but we'll put a placeholder
+  base_url: http://localhost:11434/v1
+  model: qwen2.5:7b
+  timeout_seconds: 300
   max_retries: 2
   temperature: 0.2
-  max_tokens: 600
-  max_batch_items: 30
+  max_tokens: 2000
+  max_batch_items: 5
   item_max_retries: 1
-  retry_backoff_seconds: 0.6
+  retry_backoff_seconds: 1.0
   enable_question_optimization: true
   enable_explanation_generation: true
   enable_study_recommendation: true
+  enable_question_generation: true
+  enable_grading: true
+  enable_hints: true
