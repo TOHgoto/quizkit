@@ -1,0 +1,25 @@
+# Local configuration for this workspace.
+# Relative paths are allowed and will be resolved to absolute paths.
+
+lecture_dir: ../blackboard/lectures/markdown
+exam_question_count: 20
+exam_duration_minutes: 40
+allow_underfilled_exam: false
+db_path: ./data/app.db
+
+llm:
+  enabled: false
+  provider: openai_compatible
+  api_key: ""
+  base_url: https://api.openai.com/v1
+  model: gpt-4o-mini
+  timeout_seconds: 30
+  max_retries: 2
+  temperature: 0.2
+  max_tokens: 600
+  max_batch_items: 30
+  item_max_retries: 1
+  retry_backoff_seconds: 0.6
+  enable_question_optimization: true
+  enable_explanation_generation: true
+  enable_study_recommendation: true
