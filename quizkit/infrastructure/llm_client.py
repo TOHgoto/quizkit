@@ -40,6 +40,18 @@ class BaseLLMProvider(ABC):
     def generate_study_recommendation(self, payload: dict[str, Any]) -> LLMResponse:
         raise NotImplementedError
 
+    @abstractmethod
+    def generate_questions(self, lecture_content: str, count: int, question_types: list[str] | None = None) -> LLMResponse:
+        raise NotImplementedError
+
+    @abstractmethod
+    def grade_answer(self, question_text: str, answer_text: str, user_answer: str) -> LLMResponse:
+        raise NotImplementedError
+
+    @abstractmethod
+    def generate_hint(self, question_text: str, options: list[str], answer_text: str, user_state: dict[str, Any]) -> LLMResponse:
+        raise NotImplementedError
+
 
 class OpenAICompatibleProvider(BaseLLMProvider):
     def _chat(self, system_prompt: str, user_prompt: str) -> LLMResponse:
@@ -119,6 +131,46 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             user_prompt=user_prompt,
         )
 
+    def generate_questions(self, lecture_content: str, count: int, question_types: list[str] | None = None) -> LLMResponse:
+        type_hint = f" Allowed question types: {', '.join(question_types)}." if question_types else ""
+        user_prompt = (
+            f"Please generate {count} quiz items based on the following lecture content.{type_hint} "
+            "Return a JSON object with a single root key 'items', containing a list of objects. "
+            "Strictly follow this structure: {\"items\": [{\"question\": \"...\", \"type\": \"...\", \"options\": [...], \"answer\": \"...\", \"explanation\": \"...\", \"difficulty\": \"...\", \"tags\": [...]}]}.\n\n"
+            f"Content:\n{lecture_content}"
+        )
+        return self._chat(
+            system_prompt="You are an expert instructional designer. Only output raw JSON. Do not wrap in markdown code blocks.",
+            user_prompt=user_prompt,
+        )
+
+    def grade_answer(self, question_text: str, answer_text: str, user_answer: str) -> LLMResponse:
+        user_prompt = (
+            "Grade the following short-answer response. Return strict JSON matching the GradingResponse schema.\n\n"
+            f"Question: {question_text}\n"
+            f"Standard Answer: {answer_text}\n"
+            f"User Response: {user_answer}"
+        )
+        return self._chat(
+            system_prompt="You are a fair and precise teaching assistant. Only output raw JSON. Do not wrap in markdown code blocks.",
+            user_prompt=user_prompt,
+        )
+
+    def generate_hint(self, question_text: str, options: list[str], answer_text: str, user_state: dict[str, Any]) -> LLMResponse:
+        options_block = "\n".join(f"- {opt}" for opt in options)
+        user_prompt = (
+            "Provide a helpful hint for this question without giving away the answer. "
+            "Return strict JSON matching the HintResponse schema.\n\n"
+            f"Question: {question_text}\n"
+            f"Options:\n{options_block or '(no options)'}\n"
+            f"Answer: {answer_text}\n"
+            f"User State: {json.dumps(user_state)}"
+        )
+        return self._chat(
+            system_prompt="You are a supportive tutor. Only output JSON.",
+            user_prompt=user_prompt,
+        )
+
 
 class AnthropicProvider(BaseLLMProvider):
     def _chat(self, system_prompt: str, user_prompt: str) -> LLMResponse:
@@ -193,6 +245,42 @@ class AnthropicProvider(BaseLLMProvider):
             user_prompt=(
                 "Create a focused study recommendation with: weak topics, misconception patterns, and a 3-step plan.\n\n"
                 f"Attempt payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}"
+            ),
+        )
+
+    def generate_questions(self, lecture_content: str, count: int, question_types: list[str] | None = None) -> LLMResponse:
+        type_hint = f" Allowed question types: {', '.join(question_types)}." if question_types else ""
+        return self._chat(
+            system_prompt="You are an expert instructional designer. Only output JSON.",
+            user_prompt=(
+                f"Please generate {count} quiz items based on the following lecture content.{type_hint} "
+                "Return strict JSON matching the QuestionGenerationResponse schema.\n\n"
+                f"Content:\n{lecture_content}"
+            ),
+        )
+
+    def grade_answer(self, question_text: str, answer_text: str, user_answer: str) -> LLMResponse:
+        return self._chat(
+            system_prompt="You are a fair and precise teaching assistant. Only output JSON.",
+            user_prompt=(
+                "Grade the following short-answer response. Return strict JSON matching the GradingResponse schema.\n\n"
+                f"Question: {question_text}\n"
+                f"Standard Answer: {answer_text}\n"
+                f"User Response: {user_answer}"
+            ),
+        )
+
+    def generate_hint(self, question_text: str, options: list[str], answer_text: str, user_state: dict[str, Any]) -> LLMResponse:
+        options_block = "\n".join(f"- {opt}" for opt in options)
+        return self._chat(
+            system_prompt="You are a supportive tutor. Only output JSON.",
+            user_prompt=(
+                "Provide a helpful hint for this question without giving away the answer. "
+                "Return strict JSON matching the HintResponse schema.\n\n"
+                f"Question: {question_text}\n"
+                f"Options:\n{options_block or '(no options)'}\n"
+                f"Answer: {answer_text}\n"
+                f"User State: {json.dumps(user_state)}"
             ),
         )
 

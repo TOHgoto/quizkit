@@ -1,0 +1,13 @@
+name: llm
+channels:
+  - defaults
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - streamlit>=1.38.0
+      - PyYAML>=6.0.0
+      - pydantic>=2.0.0
+      - httpx
+      - watchdog

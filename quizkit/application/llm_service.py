@@ -4,13 +4,178 @@ import hashlib
 import json
 import time
 import sqlite3
-from typing import Any
+from typing import Any, List
 
-from quizkit.application.quiz_service import get_attempt_details, get_attempt_summary, utc_now
+from quizkit.application.common import get_attempt_details, get_attempt_summary, utc_now
 from quizkit.config import LLMConfig
 from quizkit.infrastructure.llm_client import LLMProviderError, get_llm_provider
 
 
+from quizkit.infrastructure.llm_schemas import QuestionGenerationResponse, GradingResponse, HintResponse
+
+
+def llm_generate_questions_from_markdown(
+    conn: sqlite3.Connection,
+    llm_cfg: LLMConfig,
+    lecture_content: str,
+    count: int = 5,
+    question_types: list[str] | None = None,
+) -> List[dict[str, Any]]:
+    if not llm_cfg.enable_question_generation:
+        raise ValueError("Question generation is disabled in LLM config.")
+    if not llm_cfg.api_key:
+         raise ValueError("LLM API key is empty. Please set it in config.yaml or env.")
+
+    provider = get_llm_provider(llm_cfg)
+    started = time.time()
+    try:
+        result = provider.generate_questions(lecture_content, count, question_types=question_types)
+        clean_text = _extract_json(result.text)
+        parsed = QuestionGenerationResponse.model_validate_json(clean_text)
+        
+        # Log audit
+        _llm_audit_log(
+            conn=conn,
+            task_type="generate_questions",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="success",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            total_tokens=result.total_tokens,
+            error_message=None,
+        )
+        return [item.model_dump() for item in parsed.items]
+    except Exception as exc:
+        _llm_audit_log(
+            conn=conn,
+            task_type="generate_questions",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="failed",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=None,
+            completion_tokens=None,
+            total_tokens=None,
+            error_message=str(exc),
+        )
+        raise
+
+def llm_grade_short_answer(
+    conn: sqlite3.Connection,
+    llm_cfg: LLMConfig,
+    question_text: str,
+    answer_text: str,
+    user_answer: str,
+) -> dict[str, Any]:
+    if not llm_cfg.enable_grading:
+        raise ValueError("AI grading is disabled in LLM config.")
+    
+    provider = get_llm_provider(llm_cfg)
+    started = time.time()
+    try:
+        result = provider.grade_answer(question_text, answer_text, user_answer)
+        clean_text = _extract_json(result.text)
+        parsed = GradingResponse.model_validate_json(clean_text)
+        
+        _llm_audit_log(
+            conn=conn,
+            task_type="grade_answer",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="success",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            total_tokens=result.total_tokens,
+            error_message=None,
+        )
+        return parsed.model_dump()
+    except Exception as exc:
+        _llm_audit_log(
+            conn=conn,
+            task_type="grade_answer",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="failed",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=None,
+            completion_tokens=None,
+            total_tokens=None,
+            error_message=str(exc),
+        )
+        raise
+
+def llm_get_question_hint(
+    conn: sqlite3.Connection,
+    llm_cfg: LLMConfig,
+    question_text: str,
+    options: List[str],
+    answer_text: str,
+    user_state: dict[str, Any],
+) -> dict[str, Any]:
+    if not llm_cfg.enable_hints:
+        raise ValueError("Hints are disabled in LLM config.")
+
+    provider = get_llm_provider(llm_cfg)
+    started = time.time()
+    try:
+        result = provider.generate_hint(question_text, options, answer_text, user_state)
+        clean_text = _extract_json(result.text)
+        parsed = HintResponse.model_validate_json(clean_text)
+        
+        _llm_audit_log(
+            conn=conn,
+            task_type="generate_hint",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="success",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            total_tokens=result.total_tokens,
+            error_message=None,
+        )
+        return parsed.model_dump()
+    except Exception as exc:
+        _llm_audit_log(
+            conn=conn,
+            task_type="generate_hint",
+            request_hash=None,
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+            question_id=None,
+            status="failed",
+            cache_hit=False,
+            retries=0,
+            latency_ms=int((time.time() - started) * 1000),
+            prompt_tokens=None,
+            completion_tokens=None,
+            total_tokens=None,
+            error_message=str(exc),
+        )
+        raise
 def llm_optimize_questions(
     conn: sqlite3.Connection,
     llm_cfg: LLMConfig,
@@ -602,6 +767,26 @@ def _llm_cache_upsert(
             utc_now(),
         ),
     )
+
+
+def _extract_json(text: str) -> str:
+    """Extracts JSON content from a string, handling Markdown code blocks."""
+    text = text.strip()
+    if text.startswith("```json"):
+        text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
+    
+    if text.endswith("```"):
+        text = text[:-3]
+    
+    # Sometimes LLMs output just 'json' or '[' directly after the block start
+    text = text.strip()
+    # If it starts with 'json' (no backticks) due to some prompt leak
+    if text.lower().startswith("json"):
+        text = text[4:].strip()
+        
+    return text
 
 
 def _llm_audit_log(

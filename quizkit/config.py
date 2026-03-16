@@ -36,6 +36,9 @@ class LLMConfig:
     enable_question_optimization: bool
     enable_explanation_generation: bool
     enable_study_recommendation: bool
+    enable_question_generation: bool
+    enable_grading: bool
+    enable_hints: bool
 
 
 
@@ -160,6 +163,18 @@ def load_config() -> AppConfig:
             enable_study_recommendation=_as_bool(
                 os.getenv("LLM_ENABLE_STUDY_RECOMMENDATION"),
                 default=bool(llm_section.get("enable_study_recommendation", True)),
+            ),
+            enable_question_generation=_as_bool(
+                os.getenv("LLM_ENABLE_QUESTION_GENERATION"),
+                default=bool(llm_section.get("enable_question_generation", True)),
+            ),
+            enable_grading=_as_bool(
+                os.getenv("LLM_ENABLE_GRADING"),
+                default=bool(llm_section.get("enable_grading", True)),
+            ),
+            enable_hints=_as_bool(
+                os.getenv("LLM_ENABLE_HINTS"),
+                default=bool(llm_section.get("enable_hints", True)),
             ),
         )
 

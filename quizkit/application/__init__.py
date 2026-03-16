@@ -8,8 +8,10 @@ from .llm_service import (
 )
 from .quiz_service import (
     count_eligible_questions,
+    create_exam_from_questions,
     create_wrongbook_exam,
     generate_exam,
+    get_all_scanned_lectures,
     get_attempt_details,
     get_attempt_summary,
     get_available_lectures,
@@ -20,6 +22,7 @@ from .quiz_service import (
     get_stats_by_tag,
     get_stats_export_rows,
     get_wrong_questions,
+    import_ai_questions,
     list_attempts,
     reindex_lectures,
     submit_attempt,
@@ -27,8 +30,10 @@ from .quiz_service import (
 
 __all__ = [
     "count_eligible_questions",
+    "create_exam_from_questions",
     "create_wrongbook_exam",
     "generate_exam",
+    "get_all_scanned_lectures",
     "get_attempt_details",
     "get_attempt_summary",
     "get_available_lectures",
@@ -41,6 +46,7 @@ __all__ = [
     "get_stats_by_tag",
     "get_stats_export_rows",
     "get_wrong_questions",
+    "import_ai_questions",
     "list_attempts",
     "llm_apply_optimizations_to_drafts",
     "llm_build_attempt_recommendation",
