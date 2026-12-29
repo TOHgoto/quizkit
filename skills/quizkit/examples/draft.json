@@ -1,0 +1,20 @@
+[
+  {
+    "type": "single_choice",
+    "question": "Given joint positions, which operation predicts the tool pose?",
+    "options": ["Forward kinematics", "Inverse kinematics", "Workspace sampling"],
+    "answer": "Forward kinematics",
+    "explanation": "The input is a joint configuration and the output is the tool pose. Inverse kinematics goes in the other direction.",
+    "topic": "Kinematics",
+    "evidence": "Forward kinematics maps joint positions to an end-effector pose."
+  },
+  {
+    "type": "true_false",
+    "question": "An exact joint configuration exists for a target beyond the reachable workspace.",
+    "options": ["True", "False"],
+    "answer": "False",
+    "explanation": "The reachable workspace is the limit on targets that can be reached exactly.",
+    "topic": "Reachability",
+    "evidence": "A target outside the reachable workspace has no exact inverse kinematics solution."
+  }
+]

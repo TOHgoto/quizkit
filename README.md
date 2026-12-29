@@ -2,6 +2,17 @@
 
 A markdown-driven, self-hosted quiz platform powered by Streamlit + SQLite. Turn any markdown content into an interactive quiz — lectures, notes, documentation, or anything you want to master.
 
+## Agent skill
+
+[QuizKit for agents](skills/quizkit/SKILL.md) turns Markdown notes into a
+reusable question bank, runs a practice exam, grades answers and retries missed
+questions. The agent drafts the questions. The portable script uses Python 3.9+
+with no extra packages or separate API key. Import the generated bank into
+Streamlit with **Reindex Lectures** or keep using the app independently.
+
+See the [walkthrough and Agensi packaging guide](docs/agensi.md) for an example,
+testing instructions and the free listing copy.
+
 ## Stack
 
 - Python
